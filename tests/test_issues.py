@@ -7,10 +7,10 @@ from scipy.stats import norm
 from scipy.stats import poisson
 from scipy.stats import lognorm
 
-from stockpyl.supply_chain_network import network_from_edges
+from stockpyl.supply_chain_network import network_from_edges, serial_system
 from stockpyl.supply_chain_product import SupplyChainProduct
 from stockpyl.policy import Policy
-from stockpyl.sim import simulation
+from stockpyl.sim import simulation, initialize, step, close
 from stockpyl.sim_io import write_results
 
 # Module-level functions.
@@ -140,3 +140,51 @@ class TestIssue171(unittest.TestCase):
 		self.assertEqual(nodes[1].state_vars[3].inbound_shipment[2][20], 7.5)
 		self.assertEqual(nodes[1].state_vars[3].inbound_shipment[3][20], 7.5)
 
+
+class TestIssue175(unittest.TestCase):
+	"""Tests for issue 175: If an order quantity is overridden, a node must not produce more units than
+	its raw materials allow.
+	"""
+
+	@classmethod
+	def set_up_class(cls):
+		"""Called once, before any tests."""
+		print_status('TestIssue175', 'set_up_class()')
+
+	@classmethod
+	def tear_down_class(cls):
+		"""Called once, after all tests, if set_up_class successful."""
+		print_status('TestIssue175', 'tear_down_class()')
+
+	def _simulate_with_override(self, order_quantity):
+		"""Simulate a 2-node serial system in which the order that node 1 places in period 3 is overridden.
+		Return node 1 and the indices of its raw material and its product."""
+		network = serial_system(num_nodes=2, node_order_in_system=[2, 1], demand_type='D', demand_list=10,
+			policy_type='BS', base_stock_level=30, shipment_lead_time=1, local_holding_cost=1, stockout_cost=10)
+		node = network.nodes_by_index[1]
+		rm = node.raw_materials_by_product(return_indices=True)[0]
+
+		initialize(network, 10)
+		for t in range(10):
+			step(network, order_quantity_override={1: {2: {rm: order_quantity}}} if t == 3 else None)
+		close(network)
+
+		return node, rm, node.product_indices[0]
+
+	def test_smaller_order(self):
+		"""Test that raw material inventory does not become negative if the overridden order is smaller."""
+		print_status('TestIssue175', 'test_smaller_order()')
+
+		node, rm, prod = self._simulate_with_override(4)
+		self.assertEqual(node.state_vars[4].inbound_shipment[2][rm], 4)
+		self.assertEqual(node.state_vars[4].raw_material_inventory[rm], 0)
+		self.assertEqual(node.state_vars[4].inventory_level[prod], 14)
+
+	def test_larger_order(self):
+		"""Test that all of the raw material is processed if the overridden order is larger."""
+		print_status('TestIssue175', 'test_larger_order()')
+
+		node, rm, prod = self._simulate_with_override(25)
+		self.assertEqual(node.state_vars[4].inbound_shipment[2][rm], 25)
+		self.assertEqual(node.state_vars[4].raw_material_inventory[rm], 0)
+		self.assertEqual(node.state_vars[4].inventory_level[prod], 35)

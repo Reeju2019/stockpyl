@@ -876,18 +876,19 @@ def _raw_materials_to_finished_goods(node):
 
 		# If avail_rm > 0, then we know period >= OLT + SLT.
 		if avail_rm > 0:
-			# Determine total order placed for this raw material LT periods ago.
-			units_ordered = sum([node.state_vars[period - OLT - SLT].order_quantity[pred_index][rm_index]
-									for pred_index in node.raw_material_suppliers_by_raw_material(rm_index, return_indices=True, network_BOM=True)])
+			# Determine number of units of this raw material required by each product's order LT periods ago.
+			# (The number of units actually ordered may be different, if the order quantity was overridden.)
+			units_required = {prod_index: node.state_vars[period - OLT - SLT].order_quantity_fg[prod_index] \
+											* node.NBOM(product=prod_index, predecessor=None, raw_material=rm_index)
+								for prod_index in prods_for_rm}
+			total_units_required = sum(units_required.values())
 			
-			# If units_ordered == 0, allocate into equal shares. (This can happen if the original
+			# If total_units_required == 0, allocate into equal shares. (This can happen if the original
 			# order was backordered, or if there is initial RM at the start of the simulation.)
-			if units_ordered == 0:
+			if total_units_required == 0:
 				share_frac = {prod_index: 1 / len(prods_for_rm) for prod_index in prods_for_rm}
 			else:
-				share_frac = {prod_index: node.state_vars[period - OLT - SLT].order_quantity_fg[prod_index] \
-											* node.NBOM(product=prod_index, predecessor=None, raw_material=rm_index) \
-											/ units_ordered for prod_index in prods_for_rm}
+				share_frac = {prod_index: units_required[prod_index] / total_units_required for prod_index in prods_for_rm}
 			
 			# Determine each product's share of this raw material.
 			share[rm_index] = {prod_index: avail_rm * share_frac[prod_index] for prod_index in prods_for_rm}
